@@ -1,0 +1,91 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-display: var(--font-barlow-condensed), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: #08141e;
+    color: #08141e;
+    font-family: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
+  }
+
+  body {
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.font-display {
+  font-family: var(--font-barlow-condensed), ui-sans-serif, system-ui, sans-serif;
+}
+
+.contour-dark-bg {
+  background-color: #08141e;
+  background-image:
+    radial-gradient(circle at 82% 16%, rgba(242, 92, 31, 0.14) 0%, transparent 44%),
+    radial-gradient(circle at 18% 72%, rgba(22, 181, 156, 0.14) 0%, transparent 46%),
+    repeating-radial-gradient(
+      circle at 86% 18%,
+      transparent 0,
+      transparent 44px,
+      rgba(255, 255, 255, 0.032) 44px,
+      rgba(255, 255, 255, 0.032) 45px
+    ),
+    repeating-radial-gradient(
+      circle at 14% 84%,
+      transparent 0,
+      transparent 56px,
+      rgba(255, 255, 255, 0.025) 56px,
+      rgba(255, 255, 255, 0.025) 57px
+    );
+}
+
+.contour-light-bg {
+  background-color: #f4f3ec;
+  background-image:
+    repeating-radial-gradient(
+      circle at 10% 14%,
+      transparent 0,
+      transparent 52px,
+      rgba(8, 20, 30, 0.038) 52px,
+      rgba(8, 20, 30, 0.038) 53px
+    ),
+    repeating-radial-gradient(
+      circle at 92% 76%,
+      transparent 0,
+      transparent 64px,
+      rgba(8, 20, 30, 0.028) 64px,
+      rgba(8, 20, 30, 0.028) 65px
+    );
+}
+
+.contour-navy-card {
+  background-color: #0b1b2b;
+  background-image:
+    radial-gradient(circle at 75% 25%, rgba(22, 181, 156, 0.18) 0%, transparent 52%),
+    radial-gradient(circle at 20% 80%, rgba(26, 92, 255, 0.16) 0%, transparent 50%),
+    repeating-radial-gradient(
+      circle at 78% 22%,
+      transparent 0,
+      transparent 38px,
+      rgba(255, 255, 255, 0.045) 38px,
+      rgba(255, 255, 255, 0.045) 39px
+    );
+}
+
+/* Keep Leaflet panes neatly layered under sticky header (z-40) */
+.leaflet-container {
+  z-index: 10;
+  font-family: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
+}
+
+.leaflet-popup-content-wrapper {
+  border-radius: 12px;
+  border: 1px solid #08141e;
+  box-shadow: 0 10px 25px rgba(8, 20, 30, 0.22);
+}

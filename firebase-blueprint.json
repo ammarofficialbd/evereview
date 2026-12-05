@@ -1,0 +1,768 @@
+{
+  "entities": {
+    "Item": {
+      "title": "Item",
+      "description": "A community-submitted universal item (product, place, movie, person, concept, etc.) available for public 1-7 star rating and review.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name of the item.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "nameLower": {
+          "type": "string",
+          "description": "Lowercase trimmed name for search and duplicate detection.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "category": {
+          "type": "string",
+          "description": "Category classification of the item (default or admin-managed category).",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "subCategory": {
+          "type": "string",
+          "description": "Optional sub-category classification (e.g. Mobile & Tab, Laptop, Computer Equipment, Home Products, Kitchen Products).",
+          "maxLength": 40
+        },
+        "brand": {
+          "type": "string",
+          "description": "Optional brand or manufacturer name (e.g. Apple, Samsung, Sony, Logitech, Ninja) for brand filtering and reviews.",
+          "maxLength": 60
+        },
+        "country": {
+          "type": "string",
+          "description": "Country for Person items only (required when category is Person; empty for all other categories).",
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional readable description of the item (up to 500 words / 4000 characters).",
+          "maxLength": 4000
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "Optional external image URL representing the item (product photo, movie poster, place photo, etc.).",
+          "maxLength": 500
+        },
+        "isSponsored": {
+          "type": "boolean",
+          "description": "True when the item is sponsored in the hero ad slot by an active Premium Plan user."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "UID of the signed-in user who added the item.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "description": "Public display name of the contributor who added the item.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "reviewCount": {
+          "type": "integer",
+          "description": "Total number of public reviews for this item."
+        },
+        "ratingSum": {
+          "type": "integer",
+          "description": "Sum of all star ratings (1-7) for this item."
+        },
+        "averageRating": {
+          "type": "number",
+          "description": "Average star rating (0 when unreviewed, otherwise 1.0 to 7.0)."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Must be true so the item is publicly visible to all visitors."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the item was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the item or its aggregate ratings were last updated."
+        }
+      },
+      "required": [
+        "name",
+        "nameLower",
+        "category",
+        "description",
+        "createdByUid",
+        "createdByName",
+        "reviewCount",
+        "ratingSum",
+        "averageRating",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BusinessProfile": {
+      "title": "BusinessProfile",
+      "description": "Owner business profile under which a user can list and manage multiple businesses.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "UID of the user who owns this business profile.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public owner or group name for the business profile.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "bio": {
+          "type": "string",
+          "description": "Short overview of the owner or business group.",
+          "maxLength": 500
+        },
+        "businessEmail": {
+          "type": "string",
+          "description": "Public business inquiry email address.",
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "description": "Public business phone number.",
+          "maxLength": 40
+        },
+        "website": {
+          "type": "string",
+          "description": "Public website URL.",
+          "maxLength": 200
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Must be true so customers viewing a business can see its owning profile."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "displayName",
+        "bio",
+        "businessEmail",
+        "phone",
+        "website",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Business": {
+      "title": "Business",
+      "description": "A business listing owned by a user profile. Private/draft until published; once published, publicly visible and reviewable with 1-7 stars.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "profileId": {
+          "type": "string",
+          "description": "Linked BusinessProfile ID when listingMode is 'profile', or empty string when submitted standalone without linking a profile.",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "listingMode": {
+          "type": "string",
+          "enum": ["profile", "standalone"],
+          "description": "Whether this listing is linked to the owner's BusinessProfile ('profile') or added standalone without linking a profile ('standalone').",
+          "maxLength": 16
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "nameLower": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "category": {
+          "type": "string",
+          "description": "Business category classification (default or admin-managed business category).",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "services": {
+          "type": "array",
+          "description": "Up to 12 business services offered (each 1-40 characters)."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "website": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "additionalWebsites": {
+          "type": "array",
+          "description": "Up to 6 additional public website or platform URLs (Google, WordPress, Wix, Shopify, Etsy, etc.)."
+        },
+        "whatsappAddress": {
+          "type": "string",
+          "description": "Public business WhatsApp number or wa.me link.",
+          "maxLength": 200
+        },
+        "hasOwnerContact": {
+          "type": "boolean",
+          "description": "True when gated owner contact details exist in businessOwnerContacts/{businessId}."
+        },
+        "hours": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "photos": {
+          "type": "array",
+          "description": "Up to 8 public photo URLs."
+        },
+        "videos": {
+          "type": "array",
+          "description": "Up to 4 public video URLs."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "published"],
+          "maxLength": 16
+        },
+        "listingTier": {
+          "type": "string",
+          "enum": ["free", "paid", "featured"],
+          "description": "Future billing tier flag (defaults to free; protected from client self-escalation).",
+          "maxLength": 16
+        },
+        "isPaid": {
+          "type": "boolean",
+          "description": "Future paid listing flag (defaults to false)."
+        },
+        "isPromoted": {
+          "type": "boolean",
+          "description": "Future promoted placement flag (defaults to false)."
+        },
+        "reviewCount": {
+          "type": "integer"
+        },
+        "ratingSum": {
+          "type": "integer"
+        },
+        "averageRating": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "ownerName",
+        "profileId",
+        "name",
+        "nameLower",
+        "category",
+        "description",
+        "address",
+        "city",
+        "lat",
+        "lng",
+        "phone",
+        "email",
+        "website",
+        "hours",
+        "photos",
+        "videos",
+        "status",
+        "listingTier",
+        "isPaid",
+        "isPromoted",
+        "reviewCount",
+        "ratingSum",
+        "averageRating",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "A single user's 1-7 star rating and optional written review for a universal item or published business. Document ID is deterministic: {targetId}_{userId}.",
+      "type": "object",
+      "properties": {
+        "targetType": {
+          "type": "string",
+          "enum": ["item", "business"],
+          "maxLength": 16
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "itemCategory": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reviewerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Star rating from 1 to 7."
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "targetType",
+        "targetId",
+        "itemId",
+        "itemName",
+        "itemCategory",
+        "userId",
+        "reviewerName",
+        "rating",
+        "text",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BusinessOwnerContact": {
+      "title": "BusinessOwnerContact",
+      "description": "PII-isolated owner contact details for a business listing (name, email, phone, social platform). Readable only by the listing creator or verified Premium accounts.",
+      "type": "object",
+      "properties": {
+        "businessId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "ownerEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "ownerPhone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "ownerSocialUrl": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "businessId",
+        "ownerUid",
+        "ownerName",
+        "ownerEmail",
+        "ownerPhone",
+        "ownerSocialUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserSubscription": {
+      "title": "UserSubscription",
+      "description": "Server-managed membership tier determining whether a user can unlock gated business owner contact details.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["free", "premium"],
+          "maxLength": 16
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "inactive"],
+          "maxLength": 16
+        }
+      },
+      "required": ["userId", "tier", "status"]
+    },
+    "SiteAd": {
+      "title": "SiteAd",
+      "description": "Admin-managed site-wide sponsored advertisement placed in Hero, Map Finder, or Directory Banner slots.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "eyebrow": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "description": { "type": "string", "maxLength": 400 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "ctaLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "targetUrl": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "placement": {
+          "type": "string",
+          "enum": ["hero", "map_slot_1", "map_slot_2", "directory_banner"],
+          "maxLength": 24
+        },
+        "badgeText": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["active", "paused"], "maxLength": 16 },
+        "priority": { "type": "integer" },
+        "linkedTargetType": {
+          "type": "string",
+          "enum": ["custom", "item", "business"],
+          "maxLength": 16
+        },
+        "linkedTargetId": { "type": "string", "maxLength": 64 },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "eyebrow",
+        "description",
+        "imageUrl",
+        "ctaLabel",
+        "targetUrl",
+        "placement",
+        "badgeText",
+        "status",
+        "priority",
+        "linkedTargetType",
+        "linkedTargetId",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdRequest": {
+      "title": "AdRequest",
+      "description": "Free sponsored ad placement request submitted by a signed-in user for Admin review.",
+      "type": "object",
+      "properties": {
+        "requesterUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "placement": {
+          "type": "string",
+          "enum": ["hero", "map_slot_1", "map_slot_2", "directory_banner"],
+          "maxLength": 24
+        },
+        "targetUrl": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "declined"],
+          "maxLength": 16
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requesterUid",
+        "requesterName",
+        "title",
+        "placement",
+        "targetUrl",
+        "imageUrl",
+        "notes",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DonationConfig": {
+      "title": "DonationConfig",
+      "description": "Admin-managed voluntary donation settings and links for supporting Evereview.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "headline": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 600 },
+        "primaryLinkLabel": { "type": "string", "maxLength": 40 },
+        "primaryLinkUrl": { "type": "string", "maxLength": 500 },
+        "secondaryLinkLabel": { "type": "string", "maxLength": 40 },
+        "secondaryLinkUrl": { "type": "string", "maxLength": 500 },
+        "directNote": { "type": "string", "maxLength": 400 },
+        "suggestedAmounts": { "type": "array" },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "enabled",
+        "headline",
+        "description",
+        "primaryLinkLabel",
+        "primaryLinkUrl",
+        "secondaryLinkLabel",
+        "secondaryLinkUrl",
+        "directNote",
+        "suggestedAmounts",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "Donation": {
+      "title": "Donation",
+      "description": "Voluntary community supporter pledge and optional public thank-you note.",
+      "type": "object",
+      "properties": {
+        "donorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "donorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "currency": {
+          "type": "string",
+          "enum": ["USD", "BDT", "EUR", "GBP"],
+          "maxLength": 8
+        },
+        "method": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "message": { "type": "string", "maxLength": 300 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "donorUid",
+        "donorName",
+        "amount",
+        "currency",
+        "method",
+        "message",
+        "isPublic",
+        "createdAt"
+      ]
+    },
+    "CatalogConfig": {
+      "title": "CatalogConfig",
+      "description": "Admin-managed item categories, sub-categories, brands, and business categories directory used across the site. Publicly readable; writable exclusively by the site admin.",
+      "type": "object",
+      "properties": {
+        "categories": {
+          "type": "array",
+          "description": "Ordered list of up to 40 active item categories."
+        },
+        "subCategoriesByCategory": {
+          "type": "object",
+          "description": "Map of category name to an array of up to 250 sub-category names."
+        },
+        "brands": {
+          "type": "array",
+          "description": "Ordered list of up to 80 admin-managed item brands."
+        },
+        "businessCategories": {
+          "type": "array",
+          "description": "Ordered list of up to 40 active admin-managed business categories."
+        },
+        "businessServicesByCategory": {
+          "type": "object",
+          "description": "Map of business category name to an array of up to 100 offered service names."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "categories",
+        "subCategoriesByCategory",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/items/{itemId}": {
+      "schema": {
+        "$ref": "#/entities/Item"
+      },
+      "description": "Publicly readable directory of universal reviewable items."
+    },
+    "/businessProfiles/{profileId}": {
+      "schema": {
+        "$ref": "#/entities/BusinessProfile"
+      },
+      "description": "Business owner profiles under which users list multiple businesses."
+    },
+    "/businesses/{businessId}": {
+      "schema": {
+        "$ref": "#/entities/Business"
+      },
+      "description": "Business listings (private/draft to owner until published; publicly visible and reviewable once published)."
+    },
+    "/businessOwnerContacts/{businessId}": {
+      "schema": {
+        "$ref": "#/entities/BusinessOwnerContact"
+      },
+      "description": "PII-isolated owner details (owner name, email, phone, social address) readable only by the listing creator or verified Premium accounts."
+    },
+    "/userSubscriptions/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserSubscription"
+      },
+      "description": "Read-only user subscription status used to gate Premium features."
+    },
+    "/reviews/{reviewId}": {
+      "schema": {
+        "$ref": "#/entities/Review"
+      },
+      "description": "Publicly readable 1-7 star reviews keyed deterministically as {targetId}_{userId}."
+    },
+    "/siteAds/{adId}": {
+      "schema": {
+        "$ref": "#/entities/SiteAd"
+      },
+      "description": "Admin-managed site-wide sponsored ads across hero, map slots, and directory banner."
+    },
+    "/adRequests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/AdRequest"
+      },
+      "description": "Free sponsored placement requests submitted by users and reviewed by the Admin."
+    },
+    "/siteConfig/{configId}": {
+      "schema": {
+        "$ref": "#/entities/DonationConfig"
+      },
+      "description": "Publicly readable, admin-managed site configuration documents ('donations' and 'catalog')."
+    },
+    "/donations/{donationId}": {
+      "schema": {
+        "$ref": "#/entities/Donation"
+      },
+      "description": "Voluntary community supporter pledges and optional public thank-you notes."
+    }
+  }
+}

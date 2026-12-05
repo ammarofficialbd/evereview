@@ -1,0 +1,1137 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTargetId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isPremiumUser() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/userSubscriptions/$(request.auth.uid))
+        && get(/databases/$(database)/documents/userSubscriptions/$(request.auth.uid)).data.tier == 'premium'
+        && get(/databases/$(database)/documents/userSubscriptions/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'ammarofficialbd@gmail.com';
+    }
+
+    function isDefaultItemCategory(cat) {
+      return cat in [
+        'Product',
+        'Place',
+        'Movie & Show',
+        'Person',
+        'Concept',
+        'Food & Drink',
+        'Book',
+        'Tech & App',
+        'Other'
+      ];
+    }
+
+    function isValidItemCategory(cat) {
+      return cat is string && cat.size() >= 1 && cat.size() <= 40;
+    }
+
+    function isAllowedItemCategory(cat) {
+      return isAdmin()
+        || (
+          exists(/databases/$(database)/documents/siteConfig/catalog)
+            ? (cat in get(/databases/$(database)/documents/siteConfig/catalog).data.categories)
+            : isDefaultItemCategory(cat)
+        );
+    }
+
+    function isValidItemBrand(brand) {
+      return brand is string && brand.size() <= 60;
+    }
+
+    function isDefaultBrand(brand) {
+      return brand in [
+        'Apple',
+        'Samsung',
+        'Sony',
+        'Google',
+        'Microsoft',
+        'Dell',
+        'HP',
+        'Lenovo',
+        'Asus',
+        'Logitech',
+        'LG',
+        'Dyson',
+        'Ninja',
+        'Philips',
+        'Xiaomi',
+        'OnePlus',
+        'Canon',
+        'Nikon',
+        'Nike',
+        'Adidas',
+        'Honda',
+        'Toyota'
+      ];
+    }
+
+    function isAllowedItemBrand(brand) {
+      return brand == ''
+        || isAdmin()
+        || (
+          exists(/databases/$(database)/documents/siteConfig/catalog)
+          && ('brands' in get(/databases/$(database)/documents/siteConfig/catalog).data)
+            ? (brand in get(/databases/$(database)/documents/siteConfig/catalog).data.brands)
+            : isDefaultBrand(brand)
+        );
+    }
+
+    function isDefaultBusinessCategory(cat) {
+      return cat in [
+        'Plumber',
+        'Electrician',
+        'HVAC & Heating',
+        'Contractor',
+        'Auto Repair',
+        'Restaurant & Cafe',
+        'Salon & Wellness',
+        'Cleaning',
+        'IT & Tech Support',
+        'Legal & Finance',
+        'Retail & Shop',
+        'Other Service'
+      ];
+    }
+
+    function isValidBusinessCategory(cat) {
+      return cat is string && cat.size() >= 1 && cat.size() <= 40;
+    }
+
+    function isAllowedBusinessCategory(cat) {
+      return isAdmin()
+        || (
+          exists(/databases/$(database)/documents/siteConfig/catalog)
+          && ('businessCategories' in get(/databases/$(database)/documents/siteConfig/catalog).data)
+            ? (cat in get(/databases/$(database)/documents/siteConfig/catalog).data.businessCategories)
+            : isDefaultBusinessCategory(cat)
+        );
+    }
+
+    function isValidReviewCategory(cat) {
+      return isValidItemCategory(cat) || isValidBusinessCategory(cat);
+    }
+
+    function isValidItem(data) {
+      return data.keys().hasAll([
+        'name',
+        'nameLower',
+        'category',
+        'description',
+        'createdByUid',
+        'createdByName',
+        'reviewCount',
+        'ratingSum',
+        'averageRating',
+        'isPublic',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'name',
+        'nameLower',
+        'category',
+        'subCategory',
+        'brand',
+        'country',
+        'description',
+        'imageUrl',
+        'isSponsored',
+        'createdByUid',
+        'createdByName',
+        'reviewCount',
+        'ratingSum',
+        'averageRating',
+        'isPublic',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+      && data.nameLower is string && data.nameLower.size() >= 1 && data.nameLower.size() <= 100
+      && isValidItemCategory(data.category)
+      && (!('subCategory' in data) || (data.subCategory is string && data.subCategory.size() <= 40))
+      && (!('brand' in data) || isValidItemBrand(data.brand))
+      && (!('country' in data) || (data.country is string && data.country.size() <= 60))
+      && (data.category == 'Person' || !('country' in data) || data.country == '')
+      && data.description is string && data.description.size() <= 4000
+      && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500))
+      && (!('isSponsored' in data) || data.isSponsored is bool)
+      && isValidId(data.createdByUid)
+      && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80
+      && data.reviewCount is int && data.reviewCount >= 0
+      && data.ratingSum is int && data.ratingSum >= 0 && data.ratingSum <= data.reviewCount * 7
+      && (data.averageRating is int || data.averageRating is float) && data.averageRating >= 0 && data.averageRating <= 7
+      && data.isPublic == true
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidBusinessProfile(data) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'displayName',
+        'bio',
+        'businessEmail',
+        'phone',
+        'website',
+        'isPublic',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerUid',
+        'displayName',
+        'bio',
+        'businessEmail',
+        'phone',
+        'website',
+        'isPublic',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.ownerUid)
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+      && data.bio is string && data.bio.size() <= 500
+      && data.businessEmail is string && data.businessEmail.size() <= 120
+      && data.phone is string && data.phone.size() <= 40
+      && data.website is string && data.website.size() <= 200
+      && data.isPublic == true
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidBusiness(data) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'ownerName',
+        'profileId',
+        'name',
+        'nameLower',
+        'category',
+        'description',
+        'address',
+        'city',
+        'lat',
+        'lng',
+        'phone',
+        'email',
+        'website',
+        'hours',
+        'photos',
+        'videos',
+        'status',
+        'listingTier',
+        'isPaid',
+        'isPromoted',
+        'reviewCount',
+        'ratingSum',
+        'averageRating',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerUid',
+        'ownerName',
+        'profileId',
+        'listingMode',
+        'name',
+        'nameLower',
+        'category',
+        'services',
+        'description',
+        'address',
+        'city',
+        'lat',
+        'lng',
+        'phone',
+        'email',
+        'website',
+        'additionalWebsites',
+        'whatsappAddress',
+        'hasOwnerContact',
+        'hours',
+        'photos',
+        'videos',
+        'status',
+        'listingTier',
+        'isPaid',
+        'isPromoted',
+        'reviewCount',
+        'ratingSum',
+        'averageRating',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.ownerUid)
+      && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+      && (!('listingMode' in data) || (data.listingMode is string && data.listingMode in ['profile', 'standalone']))
+      && ((('listingMode' in data) && data.listingMode == 'standalone')
+        ? (data.profileId is string && data.profileId == '')
+        : isValidId(data.profileId))
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+      && data.nameLower is string && data.nameLower.size() >= 1 && data.nameLower.size() <= 100
+      && isValidBusinessCategory(data.category)
+      && (!('services' in data) || (
+        data.services is list
+        && data.services.size() <= 12
+        && (data.services.size() == 0 || (data.services[0] is string && data.services[0].size() >= 1 && data.services[0].size() <= 40))
+      ))
+      && data.description is string && data.description.size() <= 1500
+      && data.address is string && data.address.size() >= 1 && data.address.size() <= 250
+      && data.city is string && data.city.size() <= 100
+      && (data.lat is int || data.lat is float) && data.lat >= -90 && data.lat <= 90
+      && (data.lng is int || data.lng is float) && data.lng >= -180 && data.lng <= 180
+      && data.phone is string && data.phone.size() <= 40
+      && data.email is string && data.email.size() <= 120
+      && data.website is string && data.website.size() <= 200
+      && (!('additionalWebsites' in data) || (data.additionalWebsites is list && data.additionalWebsites.size() <= 6 && (data.additionalWebsites.size() == 0 || (data.additionalWebsites[0] is string && data.additionalWebsites[0].size() <= 260))))
+      && (!('whatsappAddress' in data) || (data.whatsappAddress is string && data.whatsappAddress.size() <= 200))
+      && (!('hasOwnerContact' in data) || data.hasOwnerContact is bool)
+      && data.hours is string && data.hours.size() <= 160
+      && data.photos is list && data.photos.size() <= 8
+      && (data.photos.size() == 0 || (data.photos[0] is string && data.photos[0].size() <= 500))
+      && data.videos is list && data.videos.size() <= 4
+      && (data.videos.size() == 0 || (data.videos[0] is string && data.videos[0].size() <= 500))
+      && data.status in ['draft', 'published']
+      && data.listingTier in ['free', 'paid', 'featured']
+      && data.isPaid is bool
+      && data.isPromoted is bool
+      && data.reviewCount is int && data.reviewCount >= 0
+      && data.ratingSum is int && data.ratingSum >= 0 && data.ratingSum <= data.reviewCount * 7
+      && (data.averageRating is int || data.averageRating is float) && data.averageRating >= 0 && data.averageRating <= 7
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidBusinessOwnerContact(data) {
+      return data.keys().hasAll([
+        'businessId',
+        'ownerUid',
+        'ownerName',
+        'ownerEmail',
+        'ownerPhone',
+        'ownerSocialUrl',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'businessId',
+        'ownerUid',
+        'ownerName',
+        'ownerEmail',
+        'ownerPhone',
+        'ownerSocialUrl',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidTargetId(data.businessId)
+      && isValidId(data.ownerUid)
+      && data.ownerName is string && data.ownerName.size() <= 80
+      && data.ownerEmail is string && data.ownerEmail.size() <= 120
+      && data.ownerPhone is string && data.ownerPhone.size() <= 40
+      && data.ownerSocialUrl is string && data.ownerSocialUrl.size() <= 250
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll([
+        'targetType',
+        'targetId',
+        'itemId',
+        'itemName',
+        'itemCategory',
+        'userId',
+        'reviewerName',
+        'rating',
+        'text',
+        'isPublic',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'targetType',
+        'targetId',
+        'itemId',
+        'itemName',
+        'itemCategory',
+        'userId',
+        'reviewerName',
+        'rating',
+        'text',
+        'isPublic',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.targetType in ['item', 'business']
+      && isValidTargetId(data.targetId)
+      && isValidTargetId(data.itemId)
+      && data.itemId == data.targetId
+      && data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 100
+      && isValidReviewCategory(data.itemCategory)
+      && isValidId(data.userId)
+      && data.reviewerName is string && data.reviewerName.size() >= 1 && data.reviewerName.size() <= 80
+      && data.rating is int && data.rating >= 1 && data.rating <= 7
+      && data.text is string && data.text.size() <= 2000
+      && data.isPublic == true
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAdPlacement(p) {
+      return p in ['hero', 'map_slot_1', 'map_slot_2', 'directory_banner'];
+    }
+
+    function isValidSiteAd(data) {
+      return data.keys().hasAll([
+        'title',
+        'eyebrow',
+        'description',
+        'imageUrl',
+        'ctaLabel',
+        'targetUrl',
+        'placement',
+        'badgeText',
+        'status',
+        'priority',
+        'linkedTargetType',
+        'linkedTargetId',
+        'createdByUid',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'title',
+        'eyebrow',
+        'description',
+        'imageUrl',
+        'ctaLabel',
+        'targetUrl',
+        'placement',
+        'badgeText',
+        'status',
+        'priority',
+        'linkedTargetType',
+        'linkedTargetId',
+        'createdByUid',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+      && data.eyebrow is string && data.eyebrow.size() >= 1 && data.eyebrow.size() <= 40
+      && data.description is string && data.description.size() <= 400
+      && data.imageUrl is string && data.imageUrl.size() <= 500
+      && data.ctaLabel is string && data.ctaLabel.size() >= 1 && data.ctaLabel.size() <= 40
+      && data.targetUrl is string && data.targetUrl.size() >= 1 && data.targetUrl.size() <= 500
+      && isValidAdPlacement(data.placement)
+      && data.badgeText is string && data.badgeText.size() <= 40
+      && data.status in ['active', 'paused']
+      && data.priority is int && data.priority >= 1 && data.priority <= 100
+      && data.linkedTargetType in ['custom', 'item', 'business']
+      && data.linkedTargetId is string && data.linkedTargetId.size() <= 64
+      && isValidId(data.createdByUid)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAdRequest(data) {
+      return data.keys().hasAll([
+        'requesterUid',
+        'requesterName',
+        'title',
+        'placement',
+        'targetUrl',
+        'imageUrl',
+        'notes',
+        'status',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'requesterUid',
+        'requesterName',
+        'title',
+        'placement',
+        'targetUrl',
+        'imageUrl',
+        'notes',
+        'status',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.requesterUid)
+      && data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 80
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+      && isValidAdPlacement(data.placement)
+      && data.targetUrl is string && data.targetUrl.size() >= 1 && data.targetUrl.size() <= 500
+      && data.imageUrl is string && data.imageUrl.size() <= 500
+      && data.notes is string && data.notes.size() <= 500
+      && data.status in ['pending', 'approved', 'declined']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidDonationConfig(data) {
+      return data.keys().hasAll([
+        'enabled',
+        'headline',
+        'description',
+        'primaryLinkLabel',
+        'primaryLinkUrl',
+        'secondaryLinkLabel',
+        'secondaryLinkUrl',
+        'directNote',
+        'suggestedAmounts',
+        'updatedByUid',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'enabled',
+        'headline',
+        'description',
+        'primaryLinkLabel',
+        'primaryLinkUrl',
+        'secondaryLinkLabel',
+        'secondaryLinkUrl',
+        'directNote',
+        'suggestedAmounts',
+        'updatedByUid',
+        'updatedAt'
+      ])
+      && data.enabled is bool
+      && data.headline is string && data.headline.size() >= 1 && data.headline.size() <= 120
+      && data.description is string && data.description.size() <= 600
+      && data.primaryLinkLabel is string && data.primaryLinkLabel.size() <= 40
+      && data.primaryLinkUrl is string && data.primaryLinkUrl.size() <= 500
+      && data.secondaryLinkLabel is string && data.secondaryLinkLabel.size() <= 40
+      && data.secondaryLinkUrl is string && data.secondaryLinkUrl.size() <= 500
+      && data.directNote is string && data.directNote.size() <= 400
+      && data.suggestedAmounts is list && data.suggestedAmounts.size() <= 6
+      && (data.suggestedAmounts.size() == 0 || (data.suggestedAmounts[0] is int || data.suggestedAmounts[0] is float))
+      && isValidId(data.updatedByUid)
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogConfig(data) {
+      return data.keys().hasAll([
+        'categories',
+        'subCategoriesByCategory',
+        'updatedByUid',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'categories',
+        'subCategoriesByCategory',
+        'brands',
+        'businessCategories',
+        'businessServicesByCategory',
+        'updatedByUid',
+        'updatedAt'
+      ])
+      && data.categories is list
+      && data.categories.size() >= 1
+      && data.categories.size() <= 40
+      && data.categories[0] is string
+      && data.categories[0].size() >= 1
+      && data.categories[0].size() <= 40
+      && data.subCategoriesByCategory is map
+      && data.subCategoriesByCategory.size() <= 40
+      && (!('brands' in data) || (
+        data.brands is list
+        && data.brands.size() <= 80
+        && (data.brands.size() == 0 || (data.brands[0] is string && data.brands[0].size() >= 1 && data.brands[0].size() <= 60))
+      ))
+      && (!('businessCategories' in data) || (
+        data.businessCategories is list
+        && data.businessCategories.size() >= 1
+        && data.businessCategories.size() <= 40
+        && data.businessCategories[0] is string
+        && data.businessCategories[0].size() >= 1
+        && data.businessCategories[0].size() <= 40
+      ))
+      && (!('businessServicesByCategory' in data) || (
+        data.businessServicesByCategory is map
+        && data.businessServicesByCategory.size() <= 40
+      ))
+      && isValidId(data.updatedByUid)
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidDonation(data) {
+      return data.keys().hasAll([
+        'donorUid',
+        'donorName',
+        'amount',
+        'currency',
+        'method',
+        'message',
+        'isPublic',
+        'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'donorUid',
+        'donorName',
+        'amount',
+        'currency',
+        'method',
+        'message',
+        'isPublic',
+        'createdAt'
+      ])
+      && isValidId(data.donorUid)
+      && data.donorName is string && data.donorName.size() >= 1 && data.donorName.size() <= 80
+      && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 100000
+      && data.currency in ['USD', 'BDT', 'EUR', 'GBP']
+      && data.method is string && data.method.size() >= 1 && data.method.size() <= 40
+      && data.message is string && data.message.size() <= 300
+      && data.isPublic is bool
+      && data.createdAt is timestamp;
+    }
+
+    // Shared universal items collection (zero PII)
+    match /items/{itemId} {
+      allow get: if isValidTargetId(itemId) && (resource == null || existing().isPublic == true);
+      allow list: if existing().isPublic == true;
+
+      allow create: if isVerifiedUser()
+        && isValidTargetId(itemId)
+        && isValidItem(incoming())
+        && isAllowedItemCategory(incoming().category)
+        && (!('brand' in incoming()) || isAllowedItemBrand(incoming().brand))
+        && (incoming().category != 'Person' || ('country' in incoming() && incoming().country is string && incoming().country.size() >= 2 && incoming().country.size() <= 60))
+        && incoming().createdByUid == request.auth.uid
+        && (!('isSponsored' in incoming()) || incoming().isSponsored == false || (incoming().isSponsored == true && isAdmin()))
+        && incoming().reviewCount == 0
+        && incoming().ratingSum == 0
+        && incoming().averageRating == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidTargetId(itemId)
+        && isValidItem(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdByName == existing().createdByName
+        && incoming().createdAt == existing().createdAt
+        && incoming().isPublic == true
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Atomic aggregate increment when user creates their review
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['reviewCount', 'ratingSum', 'averageRating', 'updatedAt'])
+            && !exists(/databases/$(database)/documents/reviews/$(itemId + '_' + request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/reviews/$(itemId + '_' + request.auth.uid))
+            && incoming().reviewCount == existing().reviewCount + 1
+            && incoming().ratingSum == existing().ratingSum + getAfter(/databases/$(database)/documents/reviews/$(itemId + '_' + request.auth.uid)).data.rating
+            && incoming().averageRating >= 1
+          )
+          ||
+          // Action 2: Atomic aggregate adjustment when user updates their existing review
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['ratingSum', 'averageRating', 'updatedAt'])
+            && exists(/databases/$(database)/documents/reviews/$(itemId + '_' + request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/reviews/$(itemId + '_' + request.auth.uid))
+            && incoming().reviewCount == existing().reviewCount
+            && incoming().ratingSum == existing().ratingSum
+              - get(/databases/$(database)/documents/reviews/$(itemId + '_' + request.auth.uid)).data.rating
+              + getAfter(/databases/$(database)/documents/reviews/$(itemId + '_' + request.auth.uid)).data.rating
+            && incoming().averageRating >= 1
+          )
+          ||
+          // Action 3: Atomic aggregate decrement when user deletes their own review
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['reviewCount', 'ratingSum', 'averageRating', 'updatedAt'])
+            && existing().reviewCount >= 1
+            && exists(/databases/$(database)/documents/reviews/$(itemId + '_' + request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/reviews/$(itemId + '_' + request.auth.uid))
+            && incoming().reviewCount == existing().reviewCount - 1
+            && incoming().ratingSum == existing().ratingSum
+              - get(/databases/$(database)/documents/reviews/$(itemId + '_' + request.auth.uid)).data.rating
+          )
+          ||
+          // Action 4: Creator or Admin updates item description, category, subCategory, brand, country, or imageUrl
+          (
+            (existing().createdByUid == request.auth.uid || isAdmin())
+            && isAllowedItemCategory(incoming().category)
+            && (!('brand' in incoming()) || isAllowedItemBrand(incoming().brand))
+            && (incoming().category != 'Person' || ('country' in incoming() && incoming().country is string && incoming().country.size() >= 2 && incoming().country.size() <= 60))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['description', 'category', 'subCategory', 'brand', 'country', 'imageUrl', 'updatedAt'])
+          )
+          ||
+          // Action 5: Admin manages sponsored hero placement for any item
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isSponsored', 'updatedAt'])
+            && incoming().isSponsored is bool
+          )
+        );
+
+      allow delete: if isAdmin()
+        && isValidTargetId(itemId)
+        && resource != null
+        && existing().reviewCount == 0;
+    }
+
+    // Business owner profiles (1 profile per owner UID, can own multiple businesses)
+    match /businessProfiles/{profileId} {
+      allow get: if isValidId(profileId) && (
+        (isSignedIn() && profileId == request.auth.uid)
+        || resource == null
+        || existing().isPublic == true
+      );
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(profileId)
+        && profileId == request.auth.uid
+        && isValidBusinessProfile(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(profileId)
+        && profileId == request.auth.uid
+        && existing().ownerUid == request.auth.uid
+        && isValidBusinessProfile(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().isPublic == true
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'bio',
+          'businessEmail',
+          'phone',
+          'website',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // Business listings (draft private to owner; published public & reviewable)
+    match /businesses/{businessId} {
+      allow get: if isValidTargetId(businessId) && (
+        resource == null
+        || existing().status == 'published'
+        || (isSignedIn() && existing().ownerUid == request.auth.uid)
+      );
+
+      allow list: if existing().status == 'published'
+        || (isSignedIn() && existing().ownerUid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidTargetId(businessId)
+        && isValidBusiness(incoming())
+        && isAllowedBusinessCategory(incoming().category)
+        && incoming().ownerUid == request.auth.uid
+        && ('listingMode' in incoming())
+        && (
+          (incoming().listingMode == 'standalone' && incoming().profileId == '' && incoming().ownerName == 'Independent Listing')
+          || (incoming().listingMode == 'profile' && incoming().profileId == request.auth.uid)
+        )
+        && incoming().listingTier == 'free'
+        && incoming().isPaid == false
+        && incoming().isPromoted == false
+        && incoming().reviewCount == 0
+        && incoming().ratingSum == 0
+        && incoming().averageRating == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidTargetId(businessId)
+        && isValidBusiness(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().isPaid == existing().isPaid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Owner updates business info, profile link mode, media, location, or publishes/unpublishes
+          (
+            existing().ownerUid == request.auth.uid
+            && (incoming().category == existing().category || isAllowedBusinessCategory(incoming().category))
+            && incoming().listingTier == existing().listingTier
+            && incoming().isPromoted == existing().isPromoted
+            && (
+              (!('listingMode' in incoming()) && incoming().profileId == existing().profileId && incoming().ownerName == existing().ownerName)
+              || (incoming().listingMode == 'standalone' && incoming().profileId == '' && incoming().ownerName == 'Independent Listing')
+              || (incoming().listingMode == 'profile' && incoming().profileId == existing().ownerUid)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerName',
+              'profileId',
+              'listingMode',
+              'name',
+              'nameLower',
+              'category',
+              'services',
+              'description',
+              'address',
+              'city',
+              'lat',
+              'lng',
+              'phone',
+              'email',
+              'website',
+              'additionalWebsites',
+              'whatsappAddress',
+              'hasOwnerContact',
+              'hours',
+              'photos',
+              'videos',
+              'status',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Action 2: Atomic review create aggregate sync (ONLY when business is published)
+          (
+            existing().status == 'published'
+            && incoming().status == 'published'
+            && incoming().listingTier == existing().listingTier
+            && incoming().isPromoted == existing().isPromoted
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reviewCount', 'ratingSum', 'averageRating', 'updatedAt'])
+            && !exists(/databases/$(database)/documents/reviews/$(businessId + '_' + request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/reviews/$(businessId + '_' + request.auth.uid))
+            && incoming().reviewCount == existing().reviewCount + 1
+            && incoming().ratingSum == existing().ratingSum + getAfter(/databases/$(database)/documents/reviews/$(businessId + '_' + request.auth.uid)).data.rating
+            && incoming().averageRating >= 1
+          )
+          ||
+          // Action 3: Atomic review update aggregate sync (ONLY when business is published)
+          (
+            existing().status == 'published'
+            && incoming().status == 'published'
+            && incoming().listingTier == existing().listingTier
+            && incoming().isPromoted == existing().isPromoted
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ratingSum', 'averageRating', 'updatedAt'])
+            && exists(/databases/$(database)/documents/reviews/$(businessId + '_' + request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/reviews/$(businessId + '_' + request.auth.uid))
+            && incoming().reviewCount == existing().reviewCount
+            && incoming().ratingSum == existing().ratingSum
+              - get(/databases/$(database)/documents/reviews/$(businessId + '_' + request.auth.uid)).data.rating
+              + getAfter(/databases/$(database)/documents/reviews/$(businessId + '_' + request.auth.uid)).data.rating
+            && incoming().averageRating >= 1
+          )
+          ||
+          // Action 4: Atomic review delete aggregate sync (ONLY when business is published)
+          (
+            existing().status == 'published'
+            && incoming().status == 'published'
+            && incoming().listingTier == existing().listingTier
+            && incoming().isPromoted == existing().isPromoted
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reviewCount', 'ratingSum', 'averageRating', 'updatedAt'])
+            && existing().reviewCount >= 1
+            && exists(/databases/$(database)/documents/reviews/$(businessId + '_' + request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/reviews/$(businessId + '_' + request.auth.uid))
+            && incoming().reviewCount == existing().reviewCount - 1
+            && incoming().ratingSum == existing().ratingSum
+              - get(/databases/$(database)/documents/reviews/$(businessId + '_' + request.auth.uid)).data.rating
+          )
+          ||
+          // Action 5: Admin manages free sponsored promotion on any published business
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isPromoted', 'listingTier', 'updatedAt'])
+            && incoming().isPromoted is bool
+            && incoming().listingTier in ['free', 'paid', 'featured']
+          )
+          ||
+          // Action 6: Admin pins or updates photos on any business listing
+          (
+            isAdmin()
+            && incoming().listingTier == existing().listingTier
+            && incoming().isPromoted == existing().isPromoted
+            && incoming().diff(existing()).affectedKeys().hasOnly(['photos', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidTargetId(businessId)
+        && resource != null
+        && existing().ownerUid == request.auth.uid
+        && existing().reviewCount == 0;
+    }
+
+    // PII-isolated owner contact details (owner name, email, phone, social address)
+    // Strictly readable ONLY by the listing creator or verified active Premium subscribers.
+    match /businessOwnerContacts/{businessId} {
+      allow get: if isValidTargetId(businessId) && isSignedIn() && (
+        (resource == null && exists(/databases/$(database)/documents/businesses/$(businessId)) && get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerUid == request.auth.uid)
+        || (resource != null && existing().ownerUid == request.auth.uid)
+        || isPremiumUser()
+      );
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidTargetId(businessId)
+        && isValidBusinessOwnerContact(incoming())
+        && incoming().businessId == businessId
+        && incoming().ownerUid == request.auth.uid
+        && exists(/databases/$(database)/documents/businesses/$(businessId))
+        && get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidTargetId(businessId)
+        && isValidBusinessOwnerContact(incoming())
+        && existing().ownerUid == request.auth.uid
+        && incoming().businessId == existing().businessId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerName',
+          'ownerEmail',
+          'ownerPhone',
+          'ownerSocialUrl',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidTargetId(businessId)
+        && resource != null
+        && existing().ownerUid == request.auth.uid;
+    }
+
+    // Server-managed membership tier (read-only to owner, never client-writable)
+    match /userSubscriptions/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && userId == request.auth.uid;
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // Shared community reviews collection (1-7 stars, deterministic ID: {targetId}_{userId})
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && (resource == null || existing().isPublic == true);
+      allow list: if existing().isPublic == true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().userId == request.auth.uid
+        && reviewId == incoming().targetId + '_' + request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().targetType == 'item'
+            && exists(/databases/$(database)/documents/items/$(incoming().targetId))
+            && incoming().itemName == get(/databases/$(database)/documents/items/$(incoming().targetId)).data.name
+            && incoming().itemCategory == get(/databases/$(database)/documents/items/$(incoming().targetId)).data.category
+            && getAfter(/databases/$(database)/documents/items/$(incoming().targetId)).data.reviewCount
+              == get(/databases/$(database)/documents/items/$(incoming().targetId)).data.reviewCount + 1
+          )
+          ||
+          (
+            incoming().targetType == 'business'
+            && exists(/databases/$(database)/documents/businesses/$(incoming().targetId))
+            && get(/databases/$(database)/documents/businesses/$(incoming().targetId)).data.status == 'published'
+            && incoming().itemName == get(/databases/$(database)/documents/businesses/$(incoming().targetId)).data.name
+            && incoming().itemCategory == get(/databases/$(database)/documents/businesses/$(incoming().targetId)).data.category
+            && getAfter(/databases/$(database)/documents/businesses/$(incoming().targetId)).data.reviewCount
+              == get(/databases/$(database)/documents/businesses/$(incoming().targetId)).data.reviewCount + 1
+          )
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().targetId == existing().targetId
+        && incoming().targetType == existing().targetType
+        && incoming().itemId == existing().itemId
+        && incoming().createdAt == existing().createdAt
+        && incoming().isPublic == true
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'text', 'reviewerName', 'updatedAt'])
+        && (
+          (
+            existing().targetType == 'item'
+            && getAfter(/databases/$(database)/documents/items/$(existing().targetId)).data.ratingSum
+              == get(/databases/$(database)/documents/items/$(existing().targetId)).data.ratingSum - existing().rating + incoming().rating
+          )
+          ||
+          (
+            existing().targetType == 'business'
+            && get(/databases/$(database)/documents/businesses/$(existing().targetId)).data.status == 'published'
+            && getAfter(/databases/$(database)/documents/businesses/$(existing().targetId)).data.ratingSum
+              == get(/databases/$(database)/documents/businesses/$(existing().targetId)).data.ratingSum - existing().rating + incoming().rating
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(reviewId)
+        && existing().userId == request.auth.uid
+        && (
+          (
+            (!('targetType' in existing()) || existing().targetType == 'item')
+            && exists(/databases/$(database)/documents/items/$(existing().itemId))
+            && getAfter(/databases/$(database)/documents/items/$(existing().itemId)).data.reviewCount
+              == get(/databases/$(database)/documents/items/$(existing().itemId)).data.reviewCount - 1
+            && getAfter(/databases/$(database)/documents/items/$(existing().itemId)).data.ratingSum
+              == get(/databases/$(database)/documents/items/$(existing().itemId)).data.ratingSum - existing().rating
+          )
+          ||
+          (
+            ('targetType' in existing()) && existing().targetType == 'business'
+            && exists(/databases/$(database)/documents/businesses/$(existing().targetId))
+            && getAfter(/databases/$(database)/documents/businesses/$(existing().targetId)).data.reviewCount
+              == get(/databases/$(database)/documents/businesses/$(existing().targetId)).data.reviewCount - 1
+            && getAfter(/databases/$(database)/documents/businesses/$(existing().targetId)).data.ratingSum
+              == get(/databases/$(database)/documents/businesses/$(existing().targetId)).data.ratingSum - existing().rating
+          )
+        );
+    }
+
+    // Site-wide admin-managed ads (publicly readable when active; admin-only writes)
+    match /siteAds/{adId} {
+      allow get: if isValidTargetId(adId) && (
+        resource == null
+        || existing().status == 'active'
+        || isAdmin()
+      );
+      allow list: if existing().status == 'active' || isAdmin();
+
+      allow create: if isAdmin()
+        && isValidTargetId(adId)
+        && isValidSiteAd(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidTargetId(adId)
+        && isValidSiteAd(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin()
+        && isValidTargetId(adId)
+        && resource != null;
+    }
+
+    // Free sponsored ad requests submitted by signed-in users for Admin approval
+    match /adRequests/{requestId} {
+      allow get: if isValidTargetId(requestId) && isSignedIn() && (
+        resource == null
+        || existing().requesterUid == request.auth.uid
+        || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().requesterUid == request.auth.uid
+        || isAdmin()
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidTargetId(requestId)
+        && isValidAdRequest(incoming())
+        && incoming().requesterUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidTargetId(requestId)
+        && isValidAdRequest(incoming())
+        && incoming().requesterUid == existing().requesterUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isVerifiedUser()
+        && isValidTargetId(requestId)
+        && resource != null
+        && (existing().requesterUid == request.auth.uid || isAdmin());
+    }
+
+    // Site configuration (donations & admin-managed category catalog: publicly readable, admin-only writable)
+    match /siteConfig/{configId} {
+      allow get: if configId in ['donations', 'catalog'];
+      allow list: if false;
+
+      allow create: if isAdmin()
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          (configId == 'donations' && isValidDonationConfig(incoming()))
+          || (configId == 'catalog' && isValidCatalogConfig(incoming()))
+        );
+
+      allow update: if isAdmin()
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          (configId == 'donations' && isValidDonationConfig(incoming()))
+          || (configId == 'catalog' && isValidCatalogConfig(incoming()))
+        );
+
+      allow delete: if false;
+    }
+
+    // Voluntary community supporter pledges & public thank-you notes
+    match /donations/{donationId} {
+      allow get: if isValidTargetId(donationId) && (
+        resource == null
+        || existing().isPublic == true
+        || (isSignedIn() && existing().donorUid == request.auth.uid)
+        || isAdmin()
+      );
+      allow list: if existing().isPublic == true
+        || (isSignedIn() && existing().donorUid == request.auth.uid)
+        || isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidTargetId(donationId)
+        && isValidDonation(incoming())
+        && incoming().donorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isAdmin()
+        && isValidTargetId(donationId)
+        && resource != null;
+    }
+  }
+}
