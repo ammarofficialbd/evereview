@@ -14,12 +14,14 @@ import {
   Film,
   Globe,
   Image as ImageIcon,
+  Loader2,
   Lock,
   LogIn,
   MapPin,
   MessageCircle,
   Pin,
   Plus,
+  Search,
   Trash2,
   UserCheck,
   Wrench,
@@ -32,13 +34,19 @@ import { SiteFooter } from './SiteFooter';
 import { BusinessCard } from './BusinessCard';
 import { BusinessMapPicker } from './BusinessMapPicker';
 import { AdminGmapsScraperPanel } from './AdminGmapsScraperPanel';
+import { BusinessDuplicateAlert } from './BusinessDuplicateAlert';
 import {
+  BusinessDuplicateError,
   createBusinessListing,
   deleteUnreviewedBusiness,
+  extractPhoneDigits,
+  findDuplicateBusinesses,
   mapBusinessOwnerContactDoc,
+  normalizeBusinessEmail,
   setBusinessPublishStatus,
   updateBusinessListing,
   upsertBusinessProfile,
+  type BusinessDuplicateMatch,
 } from '@/lib/reviews-service';
 import { parsePlatformWebsiteEntry, sanitizeExternalUrl } from '@/lib/geo';
 import {
@@ -129,6 +137,7 @@ export function BusinessProfileView({
     isAdmin,
     signInWithGoogle,
     myBusinessProfile,
+    businesses,
     myBusinesses,
     businessCategories,
     businessServicesMap,
@@ -197,6 +206,9 @@ export function BusinessProfileView({
   const [photoInput, setPhotoInput] = useState('');
   const [videoInput, setVideoInput] = useState('');
   const [savingBiz, setSavingBiz] = useState(false);
+  const [checkingDuplicates, setCheckingDuplicates] = useState(false);
+  const [duplicateMatches, setDuplicateMatches] = useState<BusinessDuplicateMatch[]>([]);
+  const [duplicateCheckClearMsg, setDuplicateCheckClearMsg] = useState<string | null>(null);
   const [bizError, setBizError] = useState<string | null>(null);
   const [bizNotice, setBizNotice] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
@@ -228,6 +240,8 @@ export function BusinessProfileView({
     setBizHours(biz.hours);
     setBizPhotos(biz.photos);
     setBizVideos(biz.videos);
+    setDuplicateMatches([]);
+    setDuplicateCheckClearMsg(null);
     setBizError(null);
     setBizNotice(null);
     setBizFormOpen(true);
@@ -283,6 +297,8 @@ export function BusinessProfileView({
     setBizVideos([]);
     setPhotoInput('');
     setVideoInput('');
+    setDuplicateMatches([]);
+    setDuplicateCheckClearMsg(null);
     setBizError(null);
   };
 
@@ -433,10 +449,55 @@ export function BusinessProfileView({
     setBizError(null);
   };
 
+  const handleCheckDuplicates = async () => {
+    if (!user) return;
+    setBizError(null);
+    setDuplicateCheckClearMsg(null);
+
+    const hasComparable = Boolean(
+      normalizeBusinessEmail(bizEmail) ||
+        extractPhoneDigits(bizPhone) ||
+        extractPhoneDigits(bizWhatsapp)
+    );
+    if (!hasComparable) {
+      setDuplicateMatches([]);
+      setDuplicateCheckClearMsg(
+        'Enter a valid email, phone number, or WhatsApp number first to check for duplicates.'
+      );
+      return;
+    }
+
+    setCheckingDuplicates(true);
+    try {
+      const matches = await findDuplicateBusinesses({
+        ownerUid: user.uid,
+        email: bizEmail,
+        phone: bizPhone,
+        whatsappAddress: bizWhatsapp,
+        excludeBusinessId: editingBusinessId ?? undefined,
+        knownBusinesses: [...myBusinesses, ...businesses],
+      });
+      setDuplicateMatches(matches);
+      if (matches.length === 0) {
+        setDuplicateCheckClearMsg(
+          'No existing business shares this email or phone/WhatsApp number. Ready to save.'
+        );
+      }
+    } catch (err) {
+      setBizError(
+        err instanceof Error ? err.message : 'Unable to check for duplicate businesses.'
+      );
+    } finally {
+      setCheckingDuplicates(false);
+    }
+  };
+
   const handleSaveBusiness = async (targetStatus: BusinessStatus) => {
     if (!user) return;
     setBizError(null);
     setBizNotice(null);
+    setDuplicateMatches([]);
+    setDuplicateCheckClearMsg(null);
 
     if (!bizName.trim()) {
       setBizError('Business name is required (e.g. Gas Busters LTD).');
@@ -449,6 +510,20 @@ export function BusinessProfileView({
 
     setSavingBiz(true);
     try {
+      const duplicates = await findDuplicateBusinesses({
+        ownerUid: user.uid,
+        email: bizEmail,
+        phone: bizPhone,
+        whatsappAddress: bizWhatsapp,
+        excludeBusinessId: editingBusinessId ?? undefined,
+        knownBusinesses: [...myBusinesses, ...businesses],
+      });
+      if (duplicates.length > 0) {
+        setDuplicateMatches(duplicates);
+        setBizError(new BusinessDuplicateError(duplicates).message);
+        return;
+      }
+
       // Only auto-initialize a BusinessProfile when the listing is explicitly linked to the owner's profile
       if (bizListingMode === 'profile' && !myBusinessProfile) {
         await upsertBusinessProfile({
@@ -494,6 +569,7 @@ export function BusinessProfileView({
           photos: bizPhotos,
           videos: bizVideos,
           status: targetStatus,
+          skipDuplicateCheck: true,
         });
         setBizNotice(
           targetStatus === 'published'
@@ -530,12 +606,16 @@ export function BusinessProfileView({
           photos: bizPhotos,
           videos: bizVideos,
           status: targetStatus,
+          skipDuplicateCheck: true,
         });
         setBizFormOpen(false);
         resetBusinessForm();
         router.push(`/businesses/${newId}`);
       }
     } catch (err) {
+      if (err instanceof BusinessDuplicateError) {
+        setDuplicateMatches(err.matches);
+      }
       setBizError(
         err instanceof Error ? err.message : 'Unable to save business listing.'
       );
@@ -1148,96 +1228,148 @@ export function BusinessProfileView({
                       </div>
 
                       {/* Contact Info */}
-                      <div className="pt-2 border-t border-[#F0EFE7] grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div className="space-y-1.5">
-                          <label
-                            htmlFor="biz-phone-input"
-                            className="block text-xs font-bold uppercase tracking-wider text-[#3B424C]"
+                      <div className="pt-2 border-t border-[#F0EFE7] space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="space-y-0.5">
+                            <div className="text-xs font-bold uppercase tracking-wider text-[#3B424C]">
+                              Business Contact &amp; Duplicate Check
+                            </div>
+                            <p className="text-[11px] text-[#5A606B]">
+                              Checked automatically before saving using email and phone/WhatsApp (never by name).
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={checkingDuplicates || savingBiz}
+                            onClick={() => void handleCheckDuplicates()}
+                            className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-lg border border-[#08141E] bg-[#FAF9F5] hover:bg-[#EDE722] text-[#08141E] text-xs font-extrabold uppercase tracking-wider transition-colors whitespace-nowrap disabled:opacity-60 self-start sm:self-auto"
                           >
-                            Business Phone
-                          </label>
-                          <input
-                            id="biz-phone-input"
-                            type="tel"
-                            maxLength={VALIDATION_LIMITS.BUSINESS_PHONE_MAX}
-                            value={bizPhone}
-                            onChange={(e) => setBizPhone(e.target.value)}
-                            placeholder="+1 (555) 987-6543"
-                            className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-[#D6D3C4] bg-[#FAF9F5] text-sm text-[#0B1219] focus:outline-none focus:border-[#0B1219] focus:bg-white"
-                          />
+                            {checkingDuplicates ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                                <span>Checking...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Search className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Check Email / Number</span>
+                              </>
+                            )}
+                          </button>
                         </div>
 
-                        <div className="space-y-1.5">
-                          <label
-                            htmlFor="biz-email-input"
-                            className="block text-xs font-bold uppercase tracking-wider text-[#3B424C]"
-                          >
-                            Business Email
-                          </label>
-                          <input
-                            id="biz-email-input"
-                            type="email"
-                            maxLength={VALIDATION_LIMITS.BUSINESS_EMAIL_MAX}
-                            value={bizEmail}
-                            onChange={(e) => setBizEmail(e.target.value)}
-                            placeholder="hello@gasbusters.co"
-                            className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-[#D6D3C4] bg-[#FAF9F5] text-sm text-[#0B1219] focus:outline-none focus:border-[#0B1219] focus:bg-white"
-                          />
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div className="space-y-1.5">
+                            <label
+                              htmlFor="biz-phone-input"
+                              className="block text-xs font-bold uppercase tracking-wider text-[#3B424C]"
+                            >
+                              Business Phone
+                            </label>
+                            <input
+                              id="biz-phone-input"
+                              type="tel"
+                              maxLength={VALIDATION_LIMITS.BUSINESS_PHONE_MAX}
+                              value={bizPhone}
+                              onChange={(e) => {
+                                setBizPhone(e.target.value);
+                                setDuplicateMatches([]);
+                                setDuplicateCheckClearMsg(null);
+                              }}
+                              placeholder="+1 (555) 987-6543"
+                              className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-[#D6D3C4] bg-[#FAF9F5] text-sm text-[#0B1219] focus:outline-none focus:border-[#0B1219] focus:bg-white"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label
+                              htmlFor="biz-email-input"
+                              className="block text-xs font-bold uppercase tracking-wider text-[#3B424C]"
+                            >
+                              Business Email
+                            </label>
+                            <input
+                              id="biz-email-input"
+                              type="email"
+                              maxLength={VALIDATION_LIMITS.BUSINESS_EMAIL_MAX}
+                              value={bizEmail}
+                              onChange={(e) => {
+                                setBizEmail(e.target.value);
+                                setDuplicateMatches([]);
+                                setDuplicateCheckClearMsg(null);
+                              }}
+                              placeholder="hello@gasbusters.co"
+                              className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-[#D6D3C4] bg-[#FAF9F5] text-sm text-[#0B1219] focus:outline-none focus:border-[#0B1219] focus:bg-white"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label
+                              htmlFor="biz-website-input"
+                              className="block text-xs font-bold uppercase tracking-wider text-[#3B424C]"
+                            >
+                              Primary Website URL
+                            </label>
+                            <input
+                              id="biz-website-input"
+                              type="text"
+                              maxLength={VALIDATION_LIMITS.BUSINESS_WEBSITE_MAX}
+                              value={bizWebsite}
+                              onChange={(e) => setBizWebsite(e.target.value)}
+                              placeholder="https://gasbusters.co"
+                              className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-[#D6D3C4] bg-[#FAF9F5] text-sm text-[#0B1219] focus:outline-none focus:border-[#0B1219] focus:bg-white"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label
+                              htmlFor="biz-whatsapp-input"
+                              className="block text-xs font-bold uppercase tracking-wider text-[#3B424C]"
+                            >
+                              WhatsApp Address / Number
+                            </label>
+                            <input
+                              id="biz-whatsapp-input"
+                              type="text"
+                              maxLength={VALIDATION_LIMITS.BUSINESS_WHATSAPP_MAX}
+                              value={bizWhatsapp}
+                              onChange={(e) => {
+                                setBizWhatsapp(e.target.value);
+                                setDuplicateMatches([]);
+                                setDuplicateCheckClearMsg(null);
+                              }}
+                              placeholder="+1 555 987 6543 or https://wa.me/15559876543"
+                              className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-[#D6D3C4] bg-[#FAF9F5] text-sm text-[#0B1219] focus:outline-none focus:border-[#0B1219] focus:bg-white"
+                            />
+                          </div>
+
+                          <div className="sm:col-span-2 space-y-1.5">
+                            <label
+                              htmlFor="biz-hours-input"
+                              className="block text-xs font-bold uppercase tracking-wider text-[#3B424C]"
+                            >
+                              Opening Hours
+                            </label>
+                            <input
+                              id="biz-hours-input"
+                              type="text"
+                              maxLength={VALIDATION_LIMITS.BUSINESS_HOURS_MAX}
+                              value={bizHours}
+                              onChange={(e) => setBizHours(e.target.value)}
+                              placeholder="Mon–Sat 8:00 AM – 6:00 PM · 24/7 Emergency"
+                              className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-[#D6D3C4] bg-[#FAF9F5] text-sm text-[#0B1219] focus:outline-none focus:border-[#0B1219] focus:bg-white"
+                            />
+                          </div>
                         </div>
 
-                        <div className="space-y-1.5">
-                          <label
-                            htmlFor="biz-website-input"
-                            className="block text-xs font-bold uppercase tracking-wider text-[#3B424C]"
+                        {duplicateCheckClearMsg && duplicateMatches.length === 0 && (
+                          <div
+                            role="status"
+                            className="rounded-lg bg-[#148F55]/10 border border-[#148F55]/30 text-[#0B5A34] px-3.5 py-2 text-xs font-semibold"
                           >
-                            Primary Website URL
-                          </label>
-                          <input
-                            id="biz-website-input"
-                            type="text"
-                            maxLength={VALIDATION_LIMITS.BUSINESS_WEBSITE_MAX}
-                            value={bizWebsite}
-                            onChange={(e) => setBizWebsite(e.target.value)}
-                            placeholder="https://gasbusters.co"
-                            className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-[#D6D3C4] bg-[#FAF9F5] text-sm text-[#0B1219] focus:outline-none focus:border-[#0B1219] focus:bg-white"
-                          />
-                        </div>
-
-                        <div className="space-y-1.5">
-                          <label
-                            htmlFor="biz-whatsapp-input"
-                            className="block text-xs font-bold uppercase tracking-wider text-[#3B424C]"
-                          >
-                            WhatsApp Address / Number
-                          </label>
-                          <input
-                            id="biz-whatsapp-input"
-                            type="text"
-                            maxLength={VALIDATION_LIMITS.BUSINESS_WHATSAPP_MAX}
-                            value={bizWhatsapp}
-                            onChange={(e) => setBizWhatsapp(e.target.value)}
-                            placeholder="+1 555 987 6543 or https://wa.me/15559876543"
-                            className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-[#D6D3C4] bg-[#FAF9F5] text-sm text-[#0B1219] focus:outline-none focus:border-[#0B1219] focus:bg-white"
-                          />
-                        </div>
-
-                        <div className="sm:col-span-2 space-y-1.5">
-                          <label
-                            htmlFor="biz-hours-input"
-                            className="block text-xs font-bold uppercase tracking-wider text-[#3B424C]"
-                          >
-                            Opening Hours
-                          </label>
-                          <input
-                            id="biz-hours-input"
-                            type="text"
-                            maxLength={VALIDATION_LIMITS.BUSINESS_HOURS_MAX}
-                            value={bizHours}
-                            onChange={(e) => setBizHours(e.target.value)}
-                            placeholder="Mon–Sat 8:00 AM – 6:00 PM · 24/7 Emergency"
-                            className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-[#D6D3C4] bg-[#FAF9F5] text-sm text-[#0B1219] focus:outline-none focus:border-[#0B1219] focus:bg-white"
-                          />
-                        </div>
+                            {duplicateCheckClearMsg}
+                          </div>
+                        )}
                       </div>
 
                       {/* Additional Platform Websites (Google, WordPress, Wix, Shopify, Etsy, Blogger...) */}
@@ -1514,7 +1646,13 @@ export function BusinessProfileView({
                         </div>
                       </div>
 
-                      {bizError && (
+                      <BusinessDuplicateAlert
+                        matches={duplicateMatches}
+                        currentUserUid={user.uid}
+                        onEditExisting={(existingBiz) => loadBusinessIntoForm(existingBiz)}
+                      />
+
+                      {bizError && duplicateMatches.length === 0 && (
                         <div
                           role="alert"
                           className="rounded-lg bg-[#E63928]/10 border border-[#E63928]/30 text-[#9E1C10] px-4 py-2.5 text-xs font-semibold"

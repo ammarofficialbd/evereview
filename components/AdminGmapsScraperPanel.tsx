@@ -21,7 +21,13 @@ import {
 } from 'lucide-react';
 import { useFirebase } from './FirebaseProvider';
 import { BusinessMapPicker } from './BusinessMapPicker';
-import { createBusinessListing } from '@/lib/reviews-service';
+import { BusinessDuplicateAlert } from './BusinessDuplicateAlert';
+import {
+  BusinessDuplicateError,
+  createBusinessListing,
+  findDuplicateBusinesses,
+  type BusinessDuplicateMatch,
+} from '@/lib/reviews-service';
 import {
   detectWebsitePlatform,
   parsePlatformWebsiteEntry,
@@ -83,6 +89,8 @@ export function AdminGmapsScraperPanel({
   const {
     user,
     isAdmin,
+    businesses,
+    myBusinesses,
     businessCategories,
     businessServicesMap,
   } = useFirebase();
@@ -124,6 +132,8 @@ export function AdminGmapsScraperPanel({
   const [photoInput, setPhotoInput] = useState('');
 
   const [saving, setSaving] = useState(false);
+  const [checkingDuplicates, setCheckingDuplicates] = useState(false);
+  const [duplicateMatches, setDuplicateMatches] = useState<BusinessDuplicateMatch[]>([]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedBusiness, setSavedBusiness] = useState<{
     id: string;
@@ -145,10 +155,34 @@ export function AdminGmapsScraperPanel({
     return null;
   }
 
+  const runDuplicateCheck = async (target: {
+    email: string;
+    phone: string;
+    whatsappAddress: string;
+  }): Promise<BusinessDuplicateMatch[]> => {
+    setCheckingDuplicates(true);
+    try {
+      const matches = await findDuplicateBusinesses({
+        ownerUid: user.uid,
+        email: target.email,
+        phone: target.phone,
+        whatsappAddress: target.whatsappAddress,
+        knownBusinesses: [...myBusinesses, ...businesses],
+      });
+      setDuplicateMatches(matches);
+      return matches;
+    } catch {
+      return [];
+    } finally {
+      setCheckingDuplicates(false);
+    }
+  };
+
   const applyScrapedData = (scraped: ScrapedBusinessData) => {
     setHasScrapedData(true);
     setSavedBusiness(null);
     setSaveError(null);
+    setDuplicateMatches([]);
 
     setName(scraped.name);
     const nextCat =
@@ -174,6 +208,12 @@ export function AdminGmapsScraperPanel({
       googleReviewCount: scraped.googleReviewCount,
       resolvedMapsUrl: scraped.resolvedMapsUrl,
       warnings: scraped.scrapeWarnings || [],
+    });
+
+    void runDuplicateCheck({
+      email: scraped.email || '',
+      phone: scraped.phone || '',
+      whatsappAddress: scraped.whatsappAddress || '',
     });
   };
 
@@ -319,6 +359,7 @@ export function AdminGmapsScraperPanel({
 
   const handleSaveBusiness = async (targetStatus: BusinessStatus) => {
     setSaveError(null);
+    setDuplicateMatches([]);
     if (!name.trim()) {
       setSaveError('Business name is required.');
       return;
@@ -330,6 +371,19 @@ export function AdminGmapsScraperPanel({
 
     setSaving(true);
     try {
+      const duplicates = await findDuplicateBusinesses({
+        ownerUid: user.uid,
+        email,
+        phone,
+        whatsappAddress,
+        knownBusinesses: [...myBusinesses, ...businesses],
+      });
+      if (duplicates.length > 0) {
+        setDuplicateMatches(duplicates);
+        setSaveError(new BusinessDuplicateError(duplicates).message);
+        return;
+      }
+
       const businessId = await createBusinessListing({
         user,
         listingMode,
@@ -351,11 +405,15 @@ export function AdminGmapsScraperPanel({
         photos,
         videos: [],
         status: targetStatus,
+        skipDuplicateCheck: true,
       });
 
       setSavedBusiness({ id: businessId, name: name.trim(), status: targetStatus });
       if (onSaved) onSaved(businessId);
     } catch (err) {
+      if (err instanceof BusinessDuplicateError) {
+        setDuplicateMatches(err.matches);
+      }
       setSaveError(
         err instanceof Error ? err.message : 'Unable to save scraped business.'
       );
@@ -456,6 +514,7 @@ export function AdminGmapsScraperPanel({
                 setHasScrapedData(false);
                 setSavedBusiness(null);
                 setScrapeMeta(null);
+                setDuplicateMatches([]);
               }}
               className="min-h-[38px] px-3.5 py-2 rounded-lg border border-[#0B5A34]/30 bg-white text-xs font-bold text-[#0B5A34] hover:border-[#0B5A34]"
             >
@@ -509,6 +568,15 @@ export function AdminGmapsScraperPanel({
               {w}
             </div>
           ))}
+
+          {checkingDuplicates && (
+            <div className="flex items-center gap-2 rounded-lg bg-[#FAF9F5] border border-[#E2E0D4] px-3.5 py-2 text-xs font-semibold text-[#3B424C]">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0E948C]" aria-hidden="true" />
+              <span>Checking if this email or phone number already exists...</span>
+            </div>
+          )}
+
+          <BusinessDuplicateAlert matches={duplicateMatches} />
 
           {/* Listing Mode Selector */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -707,7 +775,10 @@ export function AdminGmapsScraperPanel({
                 type="tel"
                 maxLength={VALIDATION_LIMITS.BUSINESS_PHONE_MAX}
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  setDuplicateMatches([]);
+                }}
                 className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-[#D6D3C4] bg-[#FAF9F5] text-sm text-[#08141E]"
               />
             </div>
@@ -720,7 +791,10 @@ export function AdminGmapsScraperPanel({
                 type="email"
                 maxLength={VALIDATION_LIMITS.BUSINESS_EMAIL_MAX}
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setDuplicateMatches([]);
+                }}
                 placeholder="Not exposed publicly on Maps (enter manually if known)"
                 className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-[#D6D3C4] bg-[#FAF9F5] text-sm text-[#08141E]"
               />
@@ -747,7 +821,10 @@ export function AdminGmapsScraperPanel({
                 type="text"
                 maxLength={VALIDATION_LIMITS.BUSINESS_WHATSAPP_MAX}
                 value={whatsappAddress}
-                onChange={(e) => setWhatsappAddress(e.target.value)}
+                onChange={(e) => {
+                  setWhatsappAddress(e.target.value);
+                  setDuplicateMatches([]);
+                }}
                 className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-[#D6D3C4] bg-[#FAF9F5] text-sm text-[#08141E]"
               />
             </div>
@@ -876,7 +953,9 @@ export function AdminGmapsScraperPanel({
             )}
           </div>
 
-          {saveError && (
+          <BusinessDuplicateAlert matches={duplicateMatches} />
+
+          {saveError && duplicateMatches.length === 0 && (
             <div
               role="alert"
               className="rounded-lg bg-[#E63928]/10 border border-[#E63928]/30 px-4 py-2.5 text-xs font-semibold text-[#9E1C10]"

@@ -29,6 +29,7 @@ import {
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '@/lib/firebase';
 import {
+  deleteBusinessPhoto,
   deleteOwnReview,
   mapBusinessDoc,
   mapBusinessOwnerContactDoc,
@@ -114,16 +115,23 @@ function BusinessPhotoItem({
   isPrimary,
   canManage,
   isPinning,
+  isDeleting,
+  isBusy,
   onPinPrimary,
+  onDelete,
 }: {
   url: string;
   alt: string;
   isPrimary: boolean;
   canManage: boolean;
   isPinning: boolean;
+  isDeleting: boolean;
+  isBusy: boolean;
   onPinPrimary: () => void;
+  onDelete: () => void;
 }) {
   const [failed, setFailed] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
 
   return (
     <div
@@ -165,6 +173,42 @@ function BusinessPhotoItem({
       )}
 
       {canManage && (
+        <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
+          {confirmRemove ? (
+            <div className="flex items-center gap-1 rounded-md bg-[#08141E]/95 border border-[#E63928] p-1 shadow-sm">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={onDelete}
+                className="min-h-[26px] px-2 py-0.5 rounded bg-[#E63928] hover:bg-[#C92D1E] text-white text-[10px] font-extrabold uppercase tracking-wider transition-colors disabled:opacity-60"
+              >
+                {isDeleting ? 'Deleting...' : 'Delete'}
+              </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => setConfirmRemove(false)}
+                className="min-h-[26px] px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 text-white text-[10px] font-bold uppercase tracking-wider transition-colors disabled:opacity-60"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => setConfirmRemove(true)}
+              aria-label={`Delete ${alt}`}
+              className="inline-flex items-center gap-1 min-h-[28px] px-2.5 py-1 rounded-md bg-[#08141E]/85 hover:bg-[#E63928] text-white border border-white/20 text-[10px] font-extrabold uppercase tracking-wider shadow-xs transition-colors disabled:opacity-60"
+            >
+              <Trash2 className="w-3 h-3" aria-hidden="true" />
+              <span>Delete</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {canManage && (
         <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-[#08141E]/90 via-[#08141E]/45 to-transparent flex items-center justify-between gap-2 pointer-events-none">
           {isPrimary ? (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#EDE722] text-[#08141E] text-[10px] font-extrabold uppercase tracking-wider shadow-xs pointer-events-auto">
@@ -174,7 +218,7 @@ function BusinessPhotoItem({
           ) : (
             <button
               type="button"
-              disabled={isPinning}
+              disabled={isBusy}
               onClick={onPinPrimary}
               className="inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-md bg-[#08141E]/90 hover:bg-[#EDE722] text-white hover:text-[#08141E] border border-white/25 text-[10px] font-extrabold uppercase tracking-wider shadow-xs transition-colors disabled:opacity-60 pointer-events-auto"
             >
@@ -340,8 +384,9 @@ export function BusinessDetailView({ businessId }: { businessId: string }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [togglingPublish, setTogglingPublish] = useState(false);
   const [pinningPhotoUrl, setPinningPhotoUrl] = useState<string | null>(null);
-  const [pinPhotoNotice, setPinPhotoNotice] = useState<string | null>(null);
-  const [pinPhotoError, setPinPhotoError] = useState<string | null>(null);
+  const [deletingPhotoUrl, setDeletingPhotoUrl] = useState<string | null>(null);
+  const [photoNotice, setPhotoNotice] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -374,21 +419,42 @@ export function BusinessDetailView({ businessId }: { businessId: string }) {
   const handlePinPrimaryPhoto = async (targetPhotoUrl: string) => {
     if (!business || !user) return;
     setPinningPhotoUrl(targetPhotoUrl);
-    setPinPhotoNotice(null);
-    setPinPhotoError(null);
+    setPhotoNotice(null);
+    setPhotoError(null);
     try {
       await pinBusinessPrimaryPhoto({
         businessId: business.id,
         currentPhotos: business.photos,
         targetPhotoUrl,
       });
-      setPinPhotoNotice('Pinned as primary profile photo.');
+      setPhotoNotice('Pinned as primary profile photo.');
     } catch (err) {
-      setPinPhotoError(
+      setPhotoError(
         err instanceof Error ? err.message : 'Unable to update primary photo.'
       );
     } finally {
       setPinningPhotoUrl(null);
+    }
+  };
+
+  const handleDeletePhoto = async (targetPhotoUrl: string) => {
+    if (!business || !user) return;
+    setDeletingPhotoUrl(targetPhotoUrl);
+    setPhotoNotice(null);
+    setPhotoError(null);
+    try {
+      await deleteBusinessPhoto({
+        businessId: business.id,
+        currentPhotos: business.photos,
+        targetPhotoUrl,
+      });
+      setPhotoNotice('Photo removed from business listing.');
+    } catch (err) {
+      setPhotoError(
+        err instanceof Error ? err.message : 'Unable to delete photo.'
+      );
+    } finally {
+      setDeletingPhotoUrl(null);
     }
   };
 
@@ -730,25 +796,25 @@ export function BusinessDetailView({ businessId }: { businessId: string }) {
                     {canManagePhotos && (
                       <span className="text-[11px] font-semibold text-[#5A606B] flex items-center gap-1.5">
                         <Pin className="w-3.5 h-3.5 text-[#0E948C] shrink-0" aria-hidden="true" />
-                        <span>Pin a photo to set it as the business profile &amp; card photo</span>
+                        <span>Pin a photo as the profile photo or delete unwanted photos</span>
                       </span>
                     )}
                   </div>
 
-                  {pinPhotoNotice && (
+                  {photoNotice && (
                     <div
                       role="status"
                       className="rounded-lg bg-[#148F55]/10 border border-[#148F55]/30 px-3.5 py-2 text-xs font-semibold text-[#0B5A34]"
                     >
-                      {pinPhotoNotice}
+                      {photoNotice}
                     </div>
                   )}
-                  {pinPhotoError && (
+                  {photoError && (
                     <div
                       role="alert"
                       className="rounded-lg bg-[#E63928]/10 border border-[#E63928]/30 px-3.5 py-2 text-xs font-semibold text-[#9E1C10]"
                     >
-                      {pinPhotoError}
+                      {photoError}
                     </div>
                   )}
 
@@ -761,7 +827,10 @@ export function BusinessDetailView({ businessId }: { businessId: string }) {
                         isPrimary={idx === 0}
                         canManage={canManagePhotos}
                         isPinning={pinningPhotoUrl === url}
+                        isDeleting={deletingPhotoUrl === url}
+                        isBusy={Boolean(pinningPhotoUrl || deletingPhotoUrl)}
                         onPinPrimary={() => void handlePinPrimaryPhoto(url)}
+                        onDelete={() => void handleDeletePhoto(url)}
                       />
                     ))}
                   </div>

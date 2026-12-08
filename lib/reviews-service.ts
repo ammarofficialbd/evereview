@@ -6,6 +6,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   query,
   runTransaction,
   serverTimestamp,
@@ -1377,6 +1378,223 @@ async function syncBusinessOwnerContact(params: {
   }
 }
 
+export type BusinessDuplicateReason = 'email' | 'phone' | 'whatsapp';
+
+export interface BusinessDuplicateMatch {
+  business: BusinessListing;
+  matchedFields: BusinessDuplicateReason[];
+  matchedValues: string[];
+}
+
+export class BusinessDuplicateError extends Error {
+  matches: BusinessDuplicateMatch[];
+
+  constructor(matches: BusinessDuplicateMatch[]) {
+    const primary = matches[0];
+    const reasonLabel = primary
+      ? primary.matchedFields
+          .map((f) =>
+            f === 'email'
+              ? 'email'
+              : f === 'whatsapp'
+              ? 'WhatsApp number'
+              : 'phone number'
+          )
+          .join(' & ')
+      : 'contact details';
+    super(
+      primary
+        ? `A business page with this ${reasonLabel} already exists: "${primary.business.name}".`
+        : 'A business page with these contact details already exists.'
+    );
+    this.name = 'BusinessDuplicateError';
+    this.matches = matches;
+  }
+}
+
+export function normalizeBusinessEmail(raw?: string): string {
+  const clean = (raw || '').trim().toLowerCase();
+  if (!clean || !clean.includes('@') || clean.length < 5) return '';
+  return clean;
+}
+
+export function extractPhoneDigits(raw?: string): string {
+  const input = (raw || '').trim();
+  if (!input) return '';
+
+  let source = input;
+  const waMeMatch = input.match(/wa\.me\/(\+?\d[\d\s-]{5,})/i);
+  if (waMeMatch?.[1]) {
+    source = waMeMatch[1];
+  } else {
+    const queryPhoneMatch = input.match(/[?&]phone=(\+?\d[\d\s-]{5,})/i);
+    if (queryPhoneMatch?.[1]) {
+      source = queryPhoneMatch[1];
+    }
+  }
+
+  let digits = source.replace(/\D+/g, '');
+  if (digits.startsWith('00') && digits.length > 9) {
+    digits = digits.slice(2);
+  }
+  return digits.length >= 7 ? digits : '';
+}
+
+export function doPhoneNumbersMatch(aRaw?: string, bRaw?: string): boolean {
+  const a = extractPhoneDigits(aRaw);
+  const b = extractPhoneDigits(bRaw);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length >= 10 && b.length >= 10) {
+    return a.slice(-10) === b.slice(-10);
+  }
+  const aNoZero = a.replace(/^0+/, '');
+  const bNoZero = b.replace(/^0+/, '');
+  return aNoZero.length >= 7 && aNoZero === bNoZero;
+}
+
+export function matchDuplicateBusinessesFromList(params: {
+  candidates: readonly BusinessListing[];
+  email?: string;
+  phone?: string;
+  whatsappAddress?: string;
+  excludeBusinessId?: string;
+}): BusinessDuplicateMatch[] {
+  const targetEmail = normalizeBusinessEmail(params.email);
+  const hasPhone = Boolean(extractPhoneDigits(params.phone));
+  const hasWhatsapp = Boolean(extractPhoneDigits(params.whatsappAddress));
+
+  if (!targetEmail && !hasPhone && !hasWhatsapp) {
+    return [];
+  }
+
+  const matches: BusinessDuplicateMatch[] = [];
+  for (const biz of params.candidates) {
+    if (params.excludeBusinessId && biz.id === params.excludeBusinessId) {
+      continue;
+    }
+
+    const matchedFields: BusinessDuplicateReason[] = [];
+    const matchedValues: string[] = [];
+
+    if (targetEmail) {
+      const existingEmail = normalizeBusinessEmail(biz.email);
+      if (existingEmail && existingEmail === targetEmail) {
+        matchedFields.push('email');
+        matchedValues.push(biz.email.trim());
+      }
+    }
+
+    if (hasPhone) {
+      if (doPhoneNumbersMatch(params.phone, biz.phone)) {
+        matchedFields.push('phone');
+        if (biz.phone.trim()) matchedValues.push(biz.phone.trim());
+      } else if (doPhoneNumbersMatch(params.phone, biz.whatsappAddress)) {
+        matchedFields.push('phone');
+        if (biz.whatsappAddress.trim()) matchedValues.push(biz.whatsappAddress.trim());
+      }
+    }
+
+    if (hasWhatsapp) {
+      if (doPhoneNumbersMatch(params.whatsappAddress, biz.whatsappAddress)) {
+        matchedFields.push('whatsapp');
+        if (biz.whatsappAddress.trim() && !matchedValues.includes(biz.whatsappAddress.trim())) {
+          matchedValues.push(biz.whatsappAddress.trim());
+        }
+      } else if (doPhoneNumbersMatch(params.whatsappAddress, biz.phone)) {
+        matchedFields.push('whatsapp');
+        if (biz.phone.trim() && !matchedValues.includes(biz.phone.trim())) {
+          matchedValues.push(biz.phone.trim());
+        }
+      }
+    }
+
+    if (matchedFields.length > 0) {
+      matches.push({ business: biz, matchedFields, matchedValues });
+    }
+  }
+
+  matches.sort((a, b) => {
+    if (b.matchedFields.length !== a.matchedFields.length) {
+      return b.matchedFields.length - a.matchedFields.length;
+    }
+    if (a.business.status !== b.business.status) {
+      return a.business.status === 'published' ? -1 : 1;
+    }
+    return b.business.updatedAtMs - a.business.updatedAtMs;
+  });
+
+  return matches;
+}
+
+export async function findDuplicateBusinesses(params: {
+  ownerUid?: string;
+  email?: string;
+  phone?: string;
+  whatsappAddress?: string;
+  excludeBusinessId?: string;
+  knownBusinesses?: readonly BusinessListing[];
+}): Promise<BusinessDuplicateMatch[]> {
+  const targetEmail = normalizeBusinessEmail(params.email);
+  const targetPhoneDigits = extractPhoneDigits(params.phone);
+  const targetWhatsappDigits = extractPhoneDigits(params.whatsappAddress);
+
+  if (!targetEmail && !targetPhoneDigits && !targetWhatsappDigits) {
+    return [];
+  }
+
+  const candidateMap = new Map<string, BusinessListing>();
+  if (params.knownBusinesses) {
+    for (const biz of params.knownBusinesses) {
+      candidateMap.set(biz.id, biz);
+    }
+  }
+
+  const fetchPromises: Promise<void>[] = [
+    getDocs(
+      query(
+        collection(db, 'businesses'),
+        where('status', '==', 'published'),
+        limit(500)
+      )
+    ).then((snap) => {
+      for (const d of snap.docs) {
+        candidateMap.set(d.id, mapBusinessDoc(d.id, d.data()));
+      }
+    }),
+  ];
+
+  if (params.ownerUid) {
+    fetchPromises.push(
+      getDocs(
+        query(
+          collection(db, 'businesses'),
+          where('ownerUid', '==', params.ownerUid),
+          limit(200)
+        )
+      ).then((snap) => {
+        for (const d of snap.docs) {
+          candidateMap.set(d.id, mapBusinessDoc(d.id, d.data()));
+        }
+      })
+    );
+  }
+
+  try {
+    await Promise.all(fetchPromises);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'businesses');
+  }
+
+  return matchDuplicateBusinessesFromList({
+    candidates: Array.from(candidateMap.values()),
+    email: params.email,
+    phone: params.phone,
+    whatsappAddress: params.whatsappAddress,
+    excludeBusinessId: params.excludeBusinessId,
+  });
+}
+
 export async function createBusinessListing(params: {
   user: User;
   ownerDisplayName?: string;
@@ -1400,11 +1618,24 @@ export async function createBusinessListing(params: {
   photos: string[];
   videos: string[];
   status: BusinessStatus;
+  skipDuplicateCheck?: boolean;
 }): Promise<string> {
   const trimmedName = params.name.trim().slice(0, VALIDATION_LIMITS.ITEM_NAME_MAX);
   if (!trimmedName) throw new Error('Business name is required.');
   const trimmedAddress = params.address.trim().slice(0, VALIDATION_LIMITS.BUSINESS_ADDRESS_MAX);
   if (!trimmedAddress) throw new Error('Business address is required.');
+
+  if (!params.skipDuplicateCheck) {
+    const duplicates = await findDuplicateBusinesses({
+      ownerUid: params.user.uid,
+      email: params.email,
+      phone: params.phone,
+      whatsappAddress: params.whatsappAddress,
+    });
+    if (duplicates.length > 0) {
+      throw new BusinessDuplicateError(duplicates);
+    }
+  }
 
   const businessId = buildSafeTargetId(trimmedName, 'biz');
   const path = `businesses/${businessId}`;
@@ -1503,12 +1734,26 @@ export async function updateBusinessListing(params: {
   photos: string[];
   videos: string[];
   status: BusinessStatus;
+  skipDuplicateCheck?: boolean;
 }): Promise<void> {
   const path = `businesses/${params.businessId}`;
   const trimmedName = params.name.trim().slice(0, VALIDATION_LIMITS.ITEM_NAME_MAX);
   const trimmedAddress = params.address.trim().slice(0, VALIDATION_LIMITS.BUSINESS_ADDRESS_MAX);
   if (!trimmedName || !trimmedAddress) {
     throw new Error('Business name and address are required.');
+  }
+
+  if (!params.skipDuplicateCheck) {
+    const duplicates = await findDuplicateBusinesses({
+      ownerUid: params.user.uid,
+      email: params.email,
+      phone: params.phone,
+      whatsappAddress: params.whatsappAddress,
+      excludeBusinessId: params.businessId,
+    });
+    if (duplicates.length > 0) {
+      throw new BusinessDuplicateError(duplicates);
+    }
   }
 
   const safeLat = Math.max(-90, Math.min(90, Number(params.lat) || 0));
@@ -1604,6 +1849,35 @@ export async function pinBusinessPrimaryPhoto(params: {
     cleanTarget,
     ...sanitizedExisting.filter((url) => url !== cleanTarget),
   ].slice(0, VALIDATION_LIMITS.BUSINESS_MAX_PHOTOS);
+
+  const path = `businesses/${params.businessId}`;
+  try {
+    await updateDoc(doc(db, 'businesses', params.businessId), {
+      photos: nextPhotos,
+      updatedAt: serverTimestamp(),
+    });
+    return nextPhotos;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteBusinessPhoto(params: {
+  businessId: string;
+  currentPhotos: readonly string[];
+  targetPhotoUrl: string;
+}): Promise<string[]> {
+  const cleanTarget = sanitizeExternalUrl(params.targetPhotoUrl).slice(
+    0,
+    VALIDATION_LIMITS.MEDIA_URL_MAX
+  );
+  const remainingRaw = params.currentPhotos.filter(
+    (url) => url !== params.targetPhotoUrl && (!cleanTarget || url !== cleanTarget)
+  );
+  const nextPhotos = sanitizeMediaArray(
+    remainingRaw,
+    VALIDATION_LIMITS.BUSINESS_MAX_PHOTOS
+  ).filter((url) => url !== params.targetPhotoUrl && (!cleanTarget || url !== cleanTarget));
 
   const path = `businesses/${params.businessId}`;
   try {
